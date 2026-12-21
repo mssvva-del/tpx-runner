@@ -90,6 +90,8 @@ jobs:
         env:
           ADMIN: ${{ secrets.TPX_ADMIN_KEY }}
           EVENT: preview_gh
+          ROUTE: gh
+          MODE: ${{ github.event.client_payload.mode }}
           CID: ${{ github.event.client_payload.id || 'очередь превью' }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 ci/alert.py > /dev/null 2>&1 || true
