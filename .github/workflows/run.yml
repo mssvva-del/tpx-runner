@@ -1,0 +1,95 @@
+# Public runner for the private build code (21.12: GitHub-hosted minutes are free and unlimited on public repos; the private repo's
+# account billing failed and CircleCI's free credits ran out). Nothing private lives here: the code is checked out with a token,
+# keys are secrets, every payload field goes through env (never inlined into a script) and all build output goes to a file, not the log.
+name: run
+on:
+  repository_dispatch: { types: [preview_gh] }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      ID: ${{ github.event.client_payload.id }}
+      CLIP: ${{ github.event.client_payload.clip }}
+      NOTE: ${{ github.event.client_payload.note }}
+      N: ${{ github.event.client_payload.n }}
+      MODE: ${{ github.event.client_payload.mode }}
+      FIRST: ${{ github.event.client_payload.first }}
+      RECUT: ${{ github.event.client_payload.recut }}
+      CHANNEL: ${{ github.event.client_payload.channel }}
+    steps:
+      - name: Started
+        continue-on-error: true
+        env: { ADMIN: "${{ secrets.TPX_ADMIN_KEY }}", WHAT: "${{ github.event.client_payload.clip || ((github.event.client_payload.n || github.event.client_payload.recut) && 'series') || '' }}" }
+        run: |
+          [ -n "$ID" ] && curl -s -o /dev/null -m 15 -X POST https://reels.tepexa.com/api/admin -H "x-admin-key: $ADMIN" -H 'content-type: application/json' -d "{\"build_start\":{\"id\":\"$ID\",\"route\":\"gh\",\"clip\":\"$WHAT\"}}" || true
+      - uses: actions/checkout@v4
+        with: { repository: mssvva-del/tepexa-preview, token: "${{ secrets.CODE_TOKEN }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/ffmpeg-static
+            ~/node
+            ~/.cache/hyperframes
+            ${{ env.pythonLocation }}/lib/python3.12/site-packages
+          key: tools-${{ runner.os }}-${{ hashFiles('ci/setup_tools.sh') }}-py1
+      - name: Tools and keys
+        timeout-minutes: 12
+        env:
+          TPX_EXPRESS: "${{ github.event.client_payload.express }}"
+          ADMIN: ${{ secrets.TPX_ADMIN_KEY }}
+          ANTH: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PEX: ${{ secrets.PEXELS_API_KEY }}
+          PIX: ${{ secrets.PIXABAY_API_KEY }}
+          APIFY: ${{ secrets.APIFY_TOKEN }}
+          FISH: ${{ secrets.FISH_API_KEY }}
+          ELEVEN: ${{ secrets.ELEVENLABS_API_KEY }}
+          TIKHUB: ${{ secrets.TIKHUB_KEY }}
+          MEDIA_TOKEN: ${{ secrets.MEDIA_TOKEN }}
+        run: (bash ci/setup.sh || bash ci/setup.sh) > /tmp/setup.log 2>&1 || { echo "setup failed"; exit 1; }
+      - name: Build
+        timeout-minutes: 40
+        env: { TPX_ENGINE: fish, TPX_LOCAL_WORDS: "1", BLOB_READ_WRITE_TOKEN: "${{ secrets.BLOB_READ_WRITE_TOKEN }}", TPX_HOLD: "${{ github.event.client_payload.hold && '1' || '' }}", TPX_OWN_FOOTAGE: "${{ toJSON(github.event.client_payload.own_footage) == 'false' && '0' || github.event.client_payload.own_footage && '1' || '' }}", TPX_STYLES: "${{ github.event.client_payload.styles }}", TPX_EXPRESS: "${{ github.event.client_payload.express }}" }
+        shell: bash
+        run: |
+          build() {
+            M=~/Projects/tepexa-media; [ -n "$ID" ] && git -C $M sparse-checkout add "pv/$ID"
+            if [ "$RECUT" = "true" ] || [ "$MODE" = "recut" ]; then python3 worker.py recut "$ID" "${N:-5}" "$CHANNEL"; return; fi
+            if [ -n "$CLIP" ]; then python3 worker.py redo "$ID" "$CLIP" "$NOTE"; return; fi
+            if [ -n "$N" ]; then python3 worker.py series "$ID" "$N"; return; fi
+            if [ -n "$ID" ] && { [ "$FIRST" = "1" ] || [ "$MODE" = "first" ]; }; then python3 worker.py first "$ID" || true; [ $SECONDS -gt 600 ] && return 0; fi
+            for i in 1 2 3 4 5; do [ $SECONDS -gt 1200 ] && break; python3 worker.py once >> run.log 2>&1; grep -q "queue empty" run.log && break; done
+          }
+          build > /tmp/build.log 2>&1; rc=$?; echo "exit $rc"; exit $rc
+      - name: Held build -> artifact
+        if: github.event.client_payload.hold
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: hold-${{ github.event.client_payload.id }}
+          retention-days: 1
+          path: |
+            specs/${{ github.event.client_payload.id }}*.json
+            out/${{ github.event.client_payload.id }}*_clean.mp4
+            out/${{ github.event.client_payload.id }}*_wm.mp4
+            out/${{ github.event.client_payload.id }}*.jpg
+      - name: Logs, encrypted (the repo is public)
+        if: always()
+        continue-on-error: true
+        env: { ADMIN: "${{ secrets.TPX_ADMIN_KEY }}" }
+        run: cat /tmp/setup.log /tmp/build.log 2>/dev/null | tail -c 400000 | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:ADMIN -out /tmp/log.enc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with: { name: log, path: /tmp/log.enc, retention-days: 7 }
+      - name: Signal on failure
+        if: failure()
+        env:
+          ADMIN: ${{ secrets.TPX_ADMIN_KEY }}
+          EVENT: preview_gh
+          CID: ${{ github.event.client_payload.id || 'очередь превью' }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 ci/alert.py > /dev/null 2>&1 || true
