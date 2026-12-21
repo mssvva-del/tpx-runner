@@ -52,7 +52,7 @@ jobs:
         run: (bash ci/setup.sh || bash ci/setup.sh) > /tmp/setup.log 2>&1 || { echo "setup failed"; exit 1; }
       - name: Build
         timeout-minutes: 40
-        env: { TPX_ENGINE: fish, TPX_LOCAL_WORDS: "1", BLOB_READ_WRITE_TOKEN: "${{ secrets.BLOB_READ_WRITE_TOKEN }}", TPX_HOLD: "${{ github.event.client_payload.hold && '1' || '' }}", TPX_OWN_FOOTAGE: "${{ toJSON(github.event.client_payload.own_footage) == 'false' && '0' || github.event.client_payload.own_footage && '1' || '' }}", TPX_STYLES: "${{ github.event.client_payload.styles }}", TPX_EXPRESS: "${{ github.event.client_payload.express }}" }
+        env: { TPX_YT_PAID: "${{ github.event.client_payload.urgent && '1' || '' }}", TPX_ENGINE: fish, TPX_LOCAL_WORDS: "1", BLOB_READ_WRITE_TOKEN: "${{ secrets.BLOB_READ_WRITE_TOKEN }}", TPX_HOLD: "${{ github.event.client_payload.hold && '1' || '' }}", TPX_OWN_FOOTAGE: "${{ toJSON(github.event.client_payload.own_footage) == 'false' && '0' || github.event.client_payload.own_footage && '1' || '' }}", TPX_STYLES: "${{ github.event.client_payload.styles }}", TPX_EXPRESS: "${{ github.event.client_payload.express }}" }
         shell: bash
         run: |
           build() {
