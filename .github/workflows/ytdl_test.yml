@@ -1,0 +1,42 @@
+# Test: which route downloads YouTube from a GitHub runner (no keys are printed: only status, size, seconds).
+name: ytdl-test
+on: { workflow_dispatch: {} }
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      VID: XzHtp2IRqFg
+      APIFY: ${{ secrets.APIFY_TOKEN }}
+      TIKHUB: ${{ secrets.TIKHUB_KEY }}
+    steps:
+      - run: pip install -q -U "yt-dlp[default]" 2>&1 | tail -1; yt-dlp --version
+      - name: yt-dlp clients
+        continue-on-error: true
+        run: |
+          for c in default tv ios mweb android_vr web_embedded tv_embedded web_safari; do
+            s=$SECONDS; rm -f /tmp/y.*
+            A=(); [ $c != default ] && A=(--extractor-args "youtube:player_client=$c")
+            if timeout 150 yt-dlp -q --no-warnings "${A[@]}" -f "bv*[height<=720]+ba/b" --download-sections "*60-80" --force-keyframes-at-cuts -o "/tmp/y.%(ext)s" "https://www.youtube.com/watch?v=$VID" > /tmp/y.log 2>&1 && ls /tmp/y.* >/dev/null 2>&1; then echo "CLIENT $c OK $(du -k /tmp/y.* | tail -1 | cut -f1)KB $((SECONDS-s))s"; else echo "CLIENT $c FAIL $((SECONDS-s))s: $(tail -n1 /tmp/y.log | cut -c1-160)"; fi
+          done
+      - name: tikhub v3 via apify proxy
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, time, uuid, subprocess
+          vid=os.environ["VID"]; ap=os.environ["APIFY"]; tk=os.environ["TIKHUB"]
+          for grp in ("", "groups-RESIDENTIAL,"):
+              sess=uuid.uuid4().hex[:10]; name=("RESIDENTIAL" if grp else "DC")
+              px=f"http://{grp}session-{sess}:{ap}@proxy.apify.com:8000".replace("http://session","http://auto,session") if False else f"http://{grp}session-{sess}:{ap}@proxy.apify.com:8000"
+              t=time.time()
+              try:
+                  r=urllib.request.Request("https://api.tikhub.io/api/v1/youtube/web_v2/get_video_streams_v3",data=json.dumps({"video_id":vid,"proxy_url":px,"itags":["18"]}).encode(),headers={"Authorization":"Bearer "+tk,"Content-Type":"application/json"})
+                  d=json.load(urllib.request.urlopen(r,timeout=120))
+                  dd=d.get("data") or d
+                  print(name,"v3 ok", list(dd.keys())[:8], str(dd.get("proxy_exit_ip"))[:3], "streams", len(dd.get("streams") or []))
+                  s=dd["streams"][0]; h=[x for kv in (s.get("download_headers") or {}).items() for x in ("-H",f"{kv[0]}: {kv[1]}")]
+                  c=subprocess.run(["curl","-s","-o","/tmp/v3.mp4","-w","%{http_code} %{size_download}","-m","120","-x",px,"-r","0-3000000",*h,s["url"]],capture_output=True,text=True)
+                  print(name,"download",c.stdout.replace(ap,"***"),round(time.time()-t),"s")
+              except Exception as e:
+                  print(name,"FAIL",str(e).replace(ap,"***").replace(tk,"***")[:200])
+          PY
