@@ -52,16 +52,18 @@ jobs:
         run: (bash ci/setup.sh || bash ci/setup.sh) > /tmp/setup.log 2>&1 || { echo "setup failed"; exit 1; }
       - name: Build
         timeout-minutes: 40
-        env: { TPX_YT_PAID: "${{ github.event.client_payload.urgent && '1' || '' }}", TPX_ENGINE: fish, TPX_LOCAL_WORDS: "1", BLOB_READ_WRITE_TOKEN: "${{ secrets.BLOB_READ_WRITE_TOKEN }}", TPX_HOLD: "${{ github.event.client_payload.hold && '1' || '' }}", TPX_OWN_FOOTAGE: "${{ toJSON(github.event.client_payload.own_footage) == 'false' && '0' || github.event.client_payload.own_footage && '1' || '' }}", TPX_STYLES: "${{ github.event.client_payload.styles }}", TPX_EXPRESS: "${{ github.event.client_payload.express }}" }
+        env: { PYTHONUNBUFFERED: "1", TPX_YT_PAID: "${{ github.event.client_payload.urgent && '1' || '' }}", TPX_ENGINE: fish, TPX_LOCAL_WORDS: "1", BLOB_READ_WRITE_TOKEN: "${{ secrets.BLOB_READ_WRITE_TOKEN }}", TPX_HOLD: "${{ github.event.client_payload.hold && '1' || '' }}", TPX_OWN_FOOTAGE: "${{ toJSON(github.event.client_payload.own_footage) == 'false' && '0' || github.event.client_payload.own_footage && '1' || '' }}", TPX_STYLES: "${{ github.event.client_payload.styles }}", TPX_EXPRESS: "${{ github.event.client_payload.express }}" }
         shell: bash
         run: |
           build() {
+            local frc=0  # 22.12: a failed first video turns the run red (was «|| true»: three green runs without a video); the queue below is still served
             M=~/Projects/tepexa-media; [ -n "$ID" ] && git -C $M sparse-checkout add "pv/$ID"
             if [ "$RECUT" = "true" ] || [ "$MODE" = "recut" ]; then python3 worker.py recut "$ID" "${N:-5}" "$CHANNEL"; return; fi
             if [ -n "$CLIP" ]; then python3 worker.py redo "$ID" "$CLIP" "$NOTE"; return; fi
             if [ -n "$N" ]; then python3 worker.py series "$ID" "$N"; return; fi
-            if [ -n "$ID" ] && { [ "$FIRST" = "1" ] || [ "$MODE" = "first" ]; }; then python3 worker.py first "$ID" || true; [ $SECONDS -gt 600 ] && return 0; fi
+            if [ -n "$ID" ] && { [ "$FIRST" = "1" ] || [ "$MODE" = "first" ]; }; then python3 worker.py first "$ID" || frc=1; [ $SECONDS -gt 600 ] && return $frc; fi
             for i in 1 2 3 4 5; do [ $SECONDS -gt 1200 ] && break; python3 worker.py once >> run.log 2>&1; grep -q "queue empty" run.log && break; done
+            return $frc
           }
           build > /tmp/build.log 2>&1; rc=$?; echo "exit $rc"; exit $rc
       - name: Held build -> artifact
@@ -86,7 +88,7 @@ jobs:
         continue-on-error: true
         with: { name: log, path: /tmp/log.enc, retention-days: 7 }
       - name: Signal on failure
-        if: failure()
+        if: failure() && !github.event.client_payload.hold
         env:
           ADMIN: ${{ secrets.TPX_ADMIN_KEY }}
           EVENT: preview_gh
@@ -94,4 +96,7 @@ jobs:
           MODE: ${{ github.event.client_payload.mode }}
           CID: ${{ github.event.client_payload.id || 'очередь превью' }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 ci/alert.py > /dev/null 2>&1 || true
+          WHAT: ${{ github.event.client_payload.clip || ((github.event.client_payload.n || github.event.client_payload.recut) && 'series') || '' }}
+        # 22.12: the checkout itself may have failed (no ci/alert.py) → the same build_fail straight from the step, so the site moves the job to the next route
+        run: |
+          python3 ci/alert.py > /dev/null 2>&1 || { [ -n "$ID" ] && curl -s -o /dev/null -m 20 --retry 3 -X POST https://reels.tepexa.com/api/admin -H "x-admin-key: $ADMIN" -H 'content-type: application/json' -d "{\"build_fail\":{\"id\":\"$ID\",\"route\":\"gh\",\"clip\":\"$WHAT\"}}"; } || true
