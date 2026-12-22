@@ -24,7 +24,7 @@ jobs:
         run: |
           [ -n "$ID" ] && curl -s -o /dev/null -m 15 -X POST https://reels.tepexa.com/api/admin -H "x-admin-key: $ADMIN" -H 'content-type: application/json' -d "{\"build_start\":{\"id\":\"$ID\",\"route\":\"gh\",\"clip\":\"$WHAT\"}}" || true
       - uses: actions/checkout@v4
-        with: { repository: mssvva-del/tepexa-preview, token: "${{ secrets.CODE_TOKEN }}" }
+        with: { repository: mssvva-del/tepexa-preview, ref: "${{ github.event.client_payload.ref || 'main' }}", token: "${{ secrets.CODE_TOKEN }}" }  # ref: a branch to test (held builds); none = main
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - uses: actions/cache@v4
