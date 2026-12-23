@@ -7,7 +7,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: ${{ github.event.client_payload.n && 110 || 50 }}  # 23.12 a series of 7 takes over 40 min (JVK: cut off at the 4th video)
     env:
       ID: ${{ github.event.client_payload.id }}
       CLIP: ${{ github.event.client_payload.clip }}
@@ -51,7 +51,7 @@ jobs:
           MEDIA_TOKEN: ${{ secrets.MEDIA_TOKEN }}
         run: (bash ci/setup.sh || bash ci/setup.sh) > /tmp/setup.log 2>&1 || { echo "setup failed"; exit 1; }
       - name: Build
-        timeout-minutes: 40
+        timeout-minutes: ${{ github.event.client_payload.n && 95 || 40 }}
         env: { PYTHONUNBUFFERED: "1", TPX_YT_PAID: "${{ github.event.client_payload.urgent && '1' || '' }}", TPX_ENGINE: fish, TPX_LOCAL_WORDS: "1", BLOB_READ_WRITE_TOKEN: "${{ secrets.BLOB_READ_WRITE_TOKEN }}", TPX_HOLD: "${{ github.event.client_payload.hold && '1' || '' }}", TPX_OWN_FOOTAGE: "${{ toJSON(github.event.client_payload.own_footage) == 'false' && '0' || github.event.client_payload.own_footage && '1' || '' }}", TPX_STYLES: "${{ github.event.client_payload.styles }}", TPX_EXPRESS: "${{ github.event.client_payload.express }}" }
         shell: bash
         run: |
