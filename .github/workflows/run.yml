@@ -14,11 +14,13 @@ jobs:
       NOTE: ${{ github.event.client_payload.note }}
       N: ${{ github.event.client_payload.n }}
       MODE: ${{ github.event.client_payload.mode }}
+      GATE: ${{ github.event.client_payload.gate }}
       FIRST: ${{ github.event.client_payload.first }}
       RECUT: ${{ github.event.client_payload.recut }}
       CHANNEL: ${{ github.event.client_payload.channel }}
     steps:
       - name: Started
+        if: github.event.client_payload.mode != 'mgrgate'
         continue-on-error: true
         env: { ADMIN: "${{ secrets.TPX_ADMIN_KEY }}", WHAT: "${{ github.event.client_payload.clip || ((github.event.client_payload.n || github.event.client_payload.recut) && 'series') || '' }}" }
         run: |
@@ -58,6 +60,7 @@ jobs:
           build() {
             local frc=0  # 22.12: a failed first video turns the run red (was «|| true»: three green runs without a video); the queue below is still served
             M=~/Projects/tepexa-media; [ -n "$ID" ] && git -C $M sparse-checkout add "pv/$ID"
+            if [ "$MODE" = "mgrgate" ]; then python3 worker.py mgrgate "$ID" "$GATE"; return; fi  # 24.12 a manager's ready video: only the check
             if [ "$RECUT" = "true" ] || [ "$MODE" = "recut" ]; then python3 worker.py recut "$ID" "${N:-5}" "$CHANNEL"; return; fi
             if [ -n "$CLIP" ]; then python3 worker.py redo "$ID" "$CLIP" "$NOTE"; return; fi
             if [ -n "$N" ]; then python3 worker.py series "$ID" "$N"; return; fi
@@ -93,7 +96,7 @@ jobs:
         continue-on-error: true
         with: { name: log, path: /tmp/log.enc, retention-days: 7 }
       - name: Signal on failure
-        if: failure() && !github.event.client_payload.hold
+        if: failure() && !github.event.client_payload.hold && github.event.client_payload.mode != 'mgrgate'
         env:
           ADMIN: ${{ secrets.TPX_ADMIN_KEY }}
           EVENT: preview_gh
