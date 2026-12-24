@@ -1,0 +1,36 @@
+# Weekly storage clean-up (media_cleanup.py of the private code repo). Moved here 24.12: the private repo has no hosted minutes, the run of 20.12 never started.
+# This log is public: numbers only, the full log goes out encrypted.
+name: media-cleanup
+on:
+  schedule: [{ cron: '20 2 * * 0' }]   # Sundays 02:20 UTC
+  workflow_dispatch:
+    inputs:
+      apply: { description: 'change files (false = dry run)', type: boolean, default: false }
+      compact_over_gb: { description: 'squash history when the repo is over N GB (0 = never)', default: '0' }
+concurrency: { group: media-cleanup, cancel-in-progress: false }
+permissions: { actions: read, contents: read }
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: mssvva-del/tepexa-preview, token: "${{ secrets.CODE_TOKEN }}" }
+      - name: Clean
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TPX_ADMIN_KEY: ${{ secrets.TPX_ADMIN_KEY }}
+          MEDIA_TOKEN: ${{ secrets.MEDIA_TOKEN }}
+          APPLY: ${{ github.event_name == 'schedule' && '3' || inputs.apply && inputs.compact_over_gb || '' }}
+        run: |
+          busy=$(gh run list -R ${{ github.repository }} -w run.yml --json status -q '[.[] | select(.status!="completed")] | length')
+          if [ "$busy" != "0" ]; then echo "builds running: skipped"; exit 0; fi
+          mkdir -p ~/Projects/Keys; (umask 077; echo "TPX_ADMIN_KEY=$TPX_ADMIN_KEY" > ~/Projects/Keys/tepexa_admin.env)
+          rc=0; { git clone -q --filter=blob:none --no-checkout "https://x-access-token:$MEDIA_TOKEN@github.com/mssvva-del/tepexa-media.git" media \
+            && git -C media config user.name tepexa-preview && git -C media config user.email hello@tepexa.com \
+            && python3 -u media_cleanup.py media ${APPLY:+--apply --compact-over-gb $APPLY}; } > /tmp/clean.log 2>&1 || rc=$?
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:TPX_ADMIN_KEY -in /tmp/clean.log -out /tmp/log.enc; echo "exit $rc"; exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with: { name: log, path: /tmp/log.enc, retention-days: 7 }
