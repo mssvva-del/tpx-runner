@@ -28,9 +28,13 @@ jobs:
           mkdir -p ~/Projects/Keys; (umask 077; echo "TPX_ADMIN_KEY=$TPX_ADMIN_KEY" > ~/Projects/Keys/tepexa_admin.env)
           rc=0; { git clone -q --filter=blob:none --no-checkout "https://x-access-token:$MEDIA_TOKEN@github.com/mssvva-del/tepexa-media.git" media \
             && git -C media config user.name tepexa-preview && git -C media config user.email hello@tepexa.com \
-            && python3 -u media_cleanup.py media ${APPLY:+--apply --compact-over-gb $APPLY}; } > /tmp/clean.log 2>&1 || rc=$?
-          openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:TPX_ADMIN_KEY -in /tmp/clean.log -out /tmp/log.enc; echo "exit $rc"; exit $rc
+            && python3 -u media_cleanup.py media ${APPLY:+--apply --backup /tmp/keep --compact-over-gb $APPLY}; } > /tmp/clean.log 2>&1 || rc=$?
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:TPX_ADMIN_KEY -in /tmp/clean.log -out /tmp/log.enc
+          mkdir -p /tmp/keep; tar cf - -C /tmp keep | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:TPX_ADMIN_KEY -out /tmp/keep.enc; echo "exit $rc"; exit $rc
       - uses: actions/upload-artifact@v4
         if: always()
         continue-on-error: true
         with: { name: log, path: /tmp/log.enc, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: keep, path: /tmp/keep.enc, retention-days: 14, compression-level: 0 }
