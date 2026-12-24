@@ -66,6 +66,11 @@ jobs:
             return $frc
           }
           build > /tmp/build.log 2>&1; rc=$?; echo "exit $rc"; exit $rc
+      - name: Held videos, encrypted (this repo is public)
+        if: github.event.client_payload.hold && github.event.client_payload.id
+        continue-on-error: true
+        env: { TPX_ADMIN_KEY: "${{ secrets.TPX_ADMIN_KEY }}", ID: "${{ github.event.client_payload.id }}" }
+        run: python3 lock.py held out/"$ID"*_clean.mp4 > /dev/null 2>&1
       - name: Held build -> artifact
         if: github.event.client_payload.hold
         continue-on-error: true
@@ -75,7 +80,7 @@ jobs:
           retention-days: 1
           path: |
             specs/${{ github.event.client_payload.id }}*.json
-            out/${{ github.event.client_payload.id }}*_clean.mp4
+            out/${{ github.event.client_payload.id }}*_clean.held
             out/${{ github.event.client_payload.id }}*_wm.mp4
             out/${{ github.event.client_payload.id }}*.jpg
       - name: Logs, encrypted (the repo is public)
